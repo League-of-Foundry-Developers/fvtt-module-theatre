@@ -116,9 +116,32 @@ export class TheatreActorConfig extends HandlebarsApplicationMixin(ApplicationV2
      * These listeners handle basic stuff like updating images
      */
     activateListeners() {
-        // Support custom label updates
+        // Support custom label updates. This is called again after adding an
+        // emote line, so skip labels that already have their listeners.
         const labelsCustom = this.element.getElementsByClassName("customlabel");
-        for (const label of labelsCustom) this._setupCustomLabelEvents(label);
+        for (const label of labelsCustom) {
+            if (label.dataset.theatreBound) continue;
+            this._setupCustomLabelEvents(label);
+        }
+    }
+
+    /**
+     * Read the visible text of a custom emote label, ignoring template
+     * whitespace and the delete dock inside it.
+     *
+     * @param label (HTMLElement) : The custom emote label.
+     *
+     * @return String : The trimmed label text.
+     *
+     * @private
+     */
+    _getCustomLabelText(label) {
+        const span = label.querySelector(".theatre-config-emote-label-text");
+        if (span) return span.textContent.trim();
+        // fallback: only direct text nodes, so the dock never leaks in
+        let text = "";
+        for (const node of label.childNodes) if (node.nodeType === Node.TEXT_NODE) text += node.textContent;
+        return text.trim();
     }
 
     /** @override */
@@ -215,7 +238,16 @@ export class TheatreActorConfig extends HandlebarsApplicationMixin(ApplicationV2
         const dataLabels = html.querySelectorAll("label[data-edit]");
         for (const label of dataLabels) {
             const target = label.getAttribute("data-edit");
-            formData[target] = label.textContent;
+            formData[target] = this._getCustomLabelText(label);
+        }
+        // Trim every emote label, including ones still in an <input>. An
+        // empty label is dropped so the stored one is kept (or the
+        // custom emote check rejects it if there is none).
+        for (const k in formData) {
+            if (!/^flags\.theatre\.emotes\.[^.]+\.label$/.test(k)) continue;
+            if (typeof formData[k] !== "string") continue;
+            formData[k] = formData[k].trim();
+            if (formData[k] === "") delete formData[k];
         }
         return formData;
     }
@@ -454,10 +486,11 @@ export class TheatreActorConfig extends HandlebarsApplicationMixin(ApplicationV2
                 }
             }
 
+            // refresh the emote selector so label changes apply right away
+            Theatre.instance.renderEmoteMenu();
             if (theatreId === Theatre.instance.speakingAs) {
                 return;
             }
-            Theatre.instance.renderEmoteMenu();
             if (insertDirty) {
                 Theatre.instance._sendSceneEvent("renderinsert", { insertid: theatreId });
             }
@@ -600,7 +633,7 @@ export class TheatreActorConfig extends HandlebarsApplicationMixin(ApplicationV2
         );
         inputLabel.setAttribute("data-dtype", "String");
         inputLabel.setAttribute("placeholder", game.i18n.localize("Theatre.UI.Config.CustomEmotePlaceholder"));
-        inputLabel.setAttribute("value", ev.currentTarget.textContent);
+        inputLabel.setAttribute("value", this._getCustomLabelText(ev.currentTarget));
         inputLabel.addEventListener("focusout", this._onCustomLabelInputFocusOut.bind(this));
         KHelpers.insertBefore(inputLabel, ev.currentTarget);
         inputLabel.select();
@@ -653,7 +686,10 @@ export class TheatreActorConfig extends HandlebarsApplicationMixin(ApplicationV2
         KHelpers.addClass(deleteIcon, "fas");
         KHelpers.addClass(deleteIcon, "fa-trash");
 
-        label.textContent = ev.currentTarget.value;
+        const labelText = document.createElement("span");
+        KHelpers.addClass(labelText, "theatre-config-emote-label-text");
+        labelText.textContent = ev.currentTarget.value.trim();
+        label.appendChild(labelText);
 
         label.setAttribute("title", game.i18n.localize("Theatre.UI.Title.ChooseEmoteName"));
         label.setAttribute(
@@ -714,6 +750,7 @@ export class TheatreActorConfig extends HandlebarsApplicationMixin(ApplicationV2
      * @private
      */
     _setupCustomLabelEvents(label) {
+        label.dataset.theatreBound = "true";
         label.addEventListener("click", this._onCustomLabelClick.bind(this));
         label.addEventListener("mouseenter", this._onCustomLabelMouseEnter.bind(this));
         label.addEventListener("mouseleave", this._onCustomLabelMouseLeave.bind(this));

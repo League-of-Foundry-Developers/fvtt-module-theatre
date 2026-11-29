@@ -767,7 +767,24 @@ export class TheatreHelpers {
             }
         } else re = Theatre.getDefaultEmotes();
 
-        return re;
+        return TheatreHelpers.trimEmoteLabels(re);
+    }
+
+    /**
+     * Return a copy of an emote map with custom emote labels trimmed, so
+     * whitespace saved by older versions doesn't reach the UI.
+     *
+     * @param emotes (Object) : The emote map.
+     *
+     * @return (Object) : A new emote map.
+     */
+    static trimEmoteLabels(emotes) {
+        if (!emotes || typeof emotes !== "object") return emotes;
+        const out = {};
+        for (const [k, e] of Object.entries(emotes)) {
+            out[k] = e && typeof e.label === "string" ? { ...e, label: e.label.trim() } : e;
+        }
+        return out;
     }
 
     /**

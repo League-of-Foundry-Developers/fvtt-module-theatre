@@ -521,6 +521,15 @@ export class Theatre {
 	 * @private
 	 */
     _sendSceneEvent(eventType, eventData) {
+        // Portrait positions are in local pixels, which depend on each client's
+        // "Maximum image height" setting. Attach a size-independent copy so
+        // receivers with a different image height place the portrait correctly.
+        if (eventType === "positionupdate" && eventData && eventData.position) {
+            eventData.position = this._encodePortraitPosition(
+                this.getInsertById(eventData.insertid),
+                eventData.position,
+            );
+        }
         Logger.debug("Sending Scene state %s with payload: ", eventType, eventData);
 
         // Do we even need verification? There's no User Input outside of
@@ -617,6 +626,61 @@ export class Theatre {
     }
 
     /**
+     * Add a size-independent version of a portrait position to a position payload.
+     *
+     * portraitContainer coordinates are local pixels whose default is
+     * (portrait.width / 2, portrait.height / 2), and portrait size depends on
+     * the client-scoped "Maximum image height" setting. We send the offset from
+     * that default as a fraction of the portrait size (nx, ny) so every client
+     * can rebuild the same relative placement. Absolute x/y are kept for
+     * clients running an older version.
+     *
+     * @param insert (Object) : The insert the position belongs to.
+     * @param position (Object) : { x, y, mirror } in the sender's local pixels.
+     *
+     * @return (Object) : The position with nx/ny added when possible.
+     *
+     * @private
+     */
+    _encodePortraitPosition(insert, position) {
+        if (!insert || !insert.portrait || !position) return position;
+        const w = insert.portrait.width;
+        const h = insert.portrait.height;
+        if (!w || !h) return position;
+        return {
+            ...position,
+            nx: (position.x - w / 2) / w,
+            ny: (position.y - h / 2) / h,
+        };
+    }
+
+    /**
+     * Convert a received position payload into this client's local pixels.
+     *
+     * @param insert (Object) : The insert the position belongs to.
+     * @param position (Object) : The received position payload.
+     *
+     * @return (Object) : { x, y } in local pixels.
+     *
+     * @private
+     */
+    _decodePortraitPosition(insert, position) {
+        if (
+            insert &&
+            insert.portrait &&
+            insert.portrait.width &&
+            insert.portrait.height &&
+            Number.isFinite(position.nx) &&
+            Number.isFinite(position.ny)
+        ) {
+            const w = insert.portrait.width;
+            const h = insert.portrait.height;
+            return { x: w / 2 + position.nx * w, y: h / 2 + position.ny * h };
+        }
+        return { x: position.x, y: position.y };
+    }
+
+    /**
      * Compiles Resync insertdata
      *
      * @return (Array[Object]) : The array of objects that represent an insert's data
@@ -636,11 +700,11 @@ export class Theatre {
 
             let dat = {
                 insertid: insert.imgId,
-                position: {
+                position: this._encodePortraitPosition(insert, {
                     x: insert.portraitContainer.x /* - insert.portrait.width/2*/,
                     y: insert.portraitContainer.y /* - insert.portrait.height/2*/,
                     mirror: insert.mirrored,
-                },
+                }),
                 emotions: {
                     emote: insertEmote,
                     textflyin: insertTextFlyin,
@@ -868,8 +932,9 @@ export class Theatre {
                             }
                             // apply positioning data
                             insert.portraitContainer.scale.x = insert.mirrored ? -1 : 1;
-                            insert.portraitContainer.x = dat.position.x;
-                            insert.portraitContainer.y = dat.position.y;
+                            const pos = this._decodePortraitPosition(insert, dat.position);
+                            insert.portraitContainer.x = pos.x;
+                            insert.portraitContainer.y = pos.y;
                             // apply texyflyin/textstanding data
                             insert.textFlyin = dat.emotions.textflyin;
                             insert.textStanding = dat.emotions.textstanding;
@@ -974,9 +1039,10 @@ export class Theatre {
                     // apply positioning data
                     //insert.portraitContainer.x = data.position.x;
                     //insert.portraitContainer.y = data.position.y;
+                    const pos = this._decodePortraitPosition(insert, data.position);
                     let tweenId = "portraitMove";
                     let tween = TweenMax.to(insert.portraitContainer, 0.5, {
-                        pixi: { scaleX: data.position.mirror ? -1 : 1, x: data.position.x, y: data.position.y },
+                        pixi: { scaleX: data.position.mirror ? -1 : 1, x: pos.x, y: pos.y },
                         ease: Power3.easeOut,
                         onComplete: function (ctx, imgId, tweenId) {
                             // decrement the rendering accumulator
